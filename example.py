@@ -71,7 +71,12 @@ def depth_to_color_opencv(depth_map, vmin=None, vmax=None, colormap=cv2.COLORMAP
 
     return depth_colored
 
-DEVICE = torch.device(f"cuda" if torch.cuda.is_available() else "cpu")
+if torch.cuda.is_available():
+    DEVICE = torch.device("cuda")
+elif torch.backends.mps.is_available():
+    DEVICE = torch.device("mps")
+else:
+    DEVICE = torch.device("cpu")
 
 ckpt_path = 'ckpt/model.pt' 
 rgb_path = 'examples/0/rgb.png'
@@ -81,6 +86,8 @@ intrinsics_path = 'examples/0/intrinsics.txt'
 
 intrinsics = np.loadtxt(intrinsics_path)
 intrinsics = torch.tensor(intrinsics, dtype=torch.float32, device=DEVICE)
+
+print("Loading inputs...")
 image_np, image_tensor = preprocess_input_image(rgb_path, DEVICE)
 depth_np = load_depth_map(depth_path)
 depth_tensor = torch.tensor(depth_np, dtype=torch.float32, device=DEVICE)
@@ -89,8 +96,11 @@ h, w = image_np.shape[:2]
 intrinsics[0] /= w
 intrinsics[1] /= h
 
+print(f"Loading model from {ckpt_path}...")
 model = v2.from_pretrained(ckpt_path).to(DEVICE)
+model.enable_pytorch_native_sdpa()
 
+print("Running inference...")
 output = model.infer(
     image_tensor, 
     depth_in=depth_tensor, 
@@ -102,6 +112,8 @@ depth_pred = output['depth'].squeeze().cpu().numpy()
 
 res_dir = Path('result')
 res_dir.mkdir(exist_ok=True)
+
+print(f"Saving results to {res_dir}...")
 # save depth map
 depth_raw_color = depth_to_color_opencv(depth_np)
 depth_pred_color = depth_to_color_opencv(depth_pred)
@@ -114,3 +126,5 @@ verts = points_pred.reshape(-1, 3)[::2]
 verts_color = image_np.reshape(-1, 3)[::2]
 point_cloud = trimesh.PointCloud(verts, verts_color)
 point_cloud.export(res_dir/'pcd.ply')
+
+print("Done!")
